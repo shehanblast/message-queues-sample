@@ -1,53 +1,42 @@
 import {
-  Controller,
-  Post,
-  Get,
   Body,
-  Param,
+  Controller,
+  Get,
   HttpCode,
   HttpStatus,
+  Param,
+  Post,
 } from '@nestjs/common';
-import { JobsService } from '../jobs/jobs.service';
+import { JobStatus, QueueStats, ReportsService } from './reports.service';
+
+interface GenerateReportDto {
+  userId: string;
+  priority?: number;
+  delayMs?: number;
+}
 
 @Controller('reports')
 export class ReportsController {
-  constructor(private readonly jobsService: JobsService) {}
+  constructor(private readonly reportsService: ReportsService) {}
 
-  // Fire and forget — returns jobId immediately
   @Post('generate')
-  @HttpCode(HttpStatus.ACCEPTED) // 202 — means "we got it, working on it"
-  async generateReport(@Body() body: { userId: string }) {
-    const job = await this.jobsService.enqueue('generate_report', {
-      userId: body.userId,
+  @HttpCode(HttpStatus.ACCEPTED)
+  async generate(@Body() dto: GenerateReportDto): Promise<{ jobId: string }> {
+    const jobId = await this.reportsService.generateReport(dto.userId, {
+      priority: dto.priority,
+      delayMs: dto.delayMs,
     });
-
-    return {
-      jobId: job.id,
-      status: job.status,
-      message: 'Report queued. Poll /reports/status/:jobId for updates.',
-    };
+    return { jobId };
   }
 
-  // Client polls this to check progress
-  @Get('status/:jobId')
-  async getStatus(@Param('jobId') jobId: string) {
-    const job = await this.jobsService.getJobById(jobId);
-    if (!job) return { error: 'Job not found' };
-
-    return {
-      jobId: job.id,
-      status: job.status,
-      attempts: job.attempts,
-      result: job.result,
-      error: job.error,
-      createdAt: job.createdAt,
-      completedAt: job.completedAt,
-    };
-  }
-
-  // See the whole queue state
+  // Must be defined before status/:jobId to prevent 'queue' matching the param
   @Get('queue/stats')
-  async getQueueStats() {
-    return this.jobsService.getQueueStats();
+  async queueStats(): Promise<QueueStats> {
+    return this.reportsService.getQueueStats();
+  }
+
+  @Get('status/:jobId')
+  async status(@Param('jobId') jobId: string): Promise<JobStatus> {
+    return this.reportsService.getJobStatus(jobId);
   }
 }

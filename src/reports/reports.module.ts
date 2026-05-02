@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
+import { QueuesModule } from '../queues/queues.module';
+import { ReportProcessor } from './report.processor';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
-import { DatabaseModule } from 'src/database/database.module';
-import { JobsModule } from 'src/jobs/jobs.module';
 
 @Module({
-  imports: [DatabaseModule, JobsModule],
+  imports: [QueuesModule],
   controllers: [ReportsController],
-  providers: [ReportsService],
+  providers: [ReportsService, ReportProcessor],
 })
 export class ReportsModule {}

@@ -1,29 +1,99 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Injectable } from '@nestjs/common';
+import { Job, JobProgress, JobState, Queue } from 'bullmq';
+import {
+  GenerateReportPayload,
+  GenerateReportResult,
+  JOBS,
+  REPORT_QUEUE,
+} from '../queues/queue.constants';
+
+interface EnqueueOptions {
+  priority?: number;
+  delayMs?: number;
+}
+
+export interface JobStatus {
+  jobId: string;
+  state: JobState | 'unknown';
+  progress: JobProgress;
+  result: GenerateReportResult | null;
+  failedReason: string | undefined;
+  attempts: number;
+  createdAt: number | undefined;
+  processedAt: number | undefined;
+  finishedAt: number | undefined;
+}
+
+export interface QueueStats {
+  waiting: number;
+  active: number;
+  completed: number;
+  failed: number;
+  delayed: number;
+}
 
 @Injectable()
 export class ReportsService {
-  private readonly logger = new Logger(ReportsService.name);
+  constructor(
+    @InjectQueue(REPORT_QUEUE)
+    private readonly reportQueue: Queue<GenerateReportPayload, GenerateReportResult>,
+  ) {}
 
-  async generateReport(userId: string): Promise<object> {
-    const startTime = Date.now();
-    this.logger.log(`[${userId}] Report generation started...`);
+  async generateReport(userId: string, options: EnqueueOptions = {}): Promise<string> {
+    const job: Job<GenerateReportPayload, GenerateReportResult> =
+      await this.reportQueue.add(
+        JOBS.GENERATE_REPORT,
+        { userId },
+        {
+          priority: options.priority,
+          delay: options.delayMs,
+        },
+      );
+    return job.id!;
+  }
 
-    // Simulating heavy work — DB queries, PDF generation, email sending, etc.
-    await this.fakeHeavyWork(3000); // 3 second blocking work
+  async getJobStatus(jobId: string): Promise<JobStatus> {
+    const job = await this.reportQueue.getJob(jobId);
 
-    const duration = Date.now() - startTime;
-    this.logger.log(`[${userId}] Report done in ${duration}ms`);
+    if (!job) {
+      return {
+        jobId,
+        state: 'unknown',
+        progress: 0,
+        result: null,
+        failedReason: undefined,
+        attempts: 0,
+        createdAt: undefined,
+        processedAt: undefined,
+        finishedAt: undefined,
+      };
+    }
+
+    const state = await job.getState();
 
     return {
-      userId,
-      reportId: `report_${Date.now()}`,
-      status: 'completed',
-      duration: `${duration}ms`,
-      generatedAt: new Date().toISOString(),
+      jobId: job.id!,
+      state,
+      progress: job.progress,
+      result: job.returnvalue ?? null,
+      failedReason: job.failedReason,
+      attempts: job.attemptsMade,
+      createdAt: job.timestamp,
+      processedAt: job.processedOn,
+      finishedAt: job.finishedOn,
     };
   }
 
-  private fakeHeavyWork(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  async getQueueStats(): Promise<QueueStats> {
+    const [waiting, active, completed, failed, delayed] = await Promise.all([
+      this.reportQueue.getWaitingCount(),
+      this.reportQueue.getActiveCount(),
+      this.reportQueue.getCompletedCount(),
+      this.reportQueue.getFailedCount(),
+      this.reportQueue.getDelayedCount(),
+    ]);
+
+    return { waiting, active, completed, failed, delayed };
   }
 }
